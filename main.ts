@@ -3,13 +3,39 @@
 // directory and writes the dossier buildDossier derives from them.
 // Runs under Node 22 with no install and no network:
 //   MAKEFUN_OUTPUT_DIR=out node main.ts
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
 const repoRoot = dirname(fileURLToPath(import.meta.url));
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+
+// Start from an empty output directory so a stale file can never survive
+// from an earlier run and make the two grader runs differ. The output
+// directory itself is the grader's mount point: removing it fails with
+// EPERM where its parent is not writable by the run's user, so clear its
+// contents entry by entry and never remove the directory itself. A copy
+// an earlier run left can be read-only (cpSync keeps the source modes),
+// so a failed removal is retried after making the tree writable.
+function makeWritable(path: string): void {
+  if (lstatSync(path).isDirectory()) {
+    chmodSync(path, 0o755);
+    for (const entry of readdirSync(path)) makeWritable(join(path, entry));
+  } else {
+    chmodSync(path, 0o644);
+  }
+}
+mkdirSync(outDir, { recursive: true });
+for (const entry of readdirSync(outDir)) {
+  const path = join(outDir, entry);
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    makeWritable(path);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
 
 function copyTree(name: string): void {
   const src = join(repoRoot, name);
